@@ -5,6 +5,8 @@ from django.db import DEFAULT_DB_ALIAS, connections
 from django.db.utils import DatabaseError
 from django.utils.connection import ConnectionDoesNotExist
 
+from drf_audit_trail.settings import is_readonly_database
+
 logger = logging.getLogger(__name__)
 
 PROTECT_FUNCTION_NAME = "audit_readonly_protect"
@@ -27,6 +29,15 @@ def sync_readonly_triggers(
     using=DEFAULT_DB_ALIAS,
     log_scope="audit",
 ):
+    if is_readonly_database(using):
+        logger.debug(
+            "Skipping %s readonly trigger sync because database %r is declared "
+            "in DRF_AUDIT_TRAIL_READONLY_DATABASES.",
+            log_scope,
+            using,
+        )
+        return None
+
     try:
         db_connection = connections[using]
     except ConnectionDoesNotExist:
@@ -43,22 +54,34 @@ def sync_readonly_triggers(
     if not audit_tables:
         return None
 
-    with db_connection.cursor() as cursor:
-        cursor.execute(CREATE_PROTECT_FUNCTION_SQL)
-        for model_name, table_name in audit_tables:
-            for operation in TRIGGER_OPERATIONS:
-                trigger_name = get_trigger_name(model_name, operation)
-                cursor.execute(
-                    build_drop_trigger_sql(db_connection, table_name, trigger_name)
-                )
-                cursor.execute(
-                    build_create_trigger_sql(
-                        db_connection,
-                        table_name,
-                        trigger_name,
-                        operation,
+    try:
+        with db_connection.cursor() as cursor:
+            cursor.execute(CREATE_PROTECT_FUNCTION_SQL)
+            for model_name, table_name in audit_tables:
+                for operation in TRIGGER_OPERATIONS:
+                    trigger_name = get_trigger_name(model_name, operation)
+                    cursor.execute(
+                        build_drop_trigger_sql(db_connection, table_name, trigger_name)
                     )
-                )
+                    cursor.execute(
+                        build_create_trigger_sql(
+                            db_connection,
+                            table_name,
+                            trigger_name,
+                            operation,
+                        )
+                    )
+    except DatabaseError as exc:
+        logger.warning(
+            "Skipping %s readonly trigger sync because the triggers could not be "
+            "created on database %r: %s. Add that alias to "
+            "DRF_AUDIT_TRAIL_READONLY_DATABASES if the database user cannot run "
+            "DDL.",
+            log_scope,
+            using,
+            exc,
+        )
+        return None
 
     return {
         "database_alias": using,

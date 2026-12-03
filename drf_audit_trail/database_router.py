@@ -1,6 +1,7 @@
 from drf_audit_trail.settings import (
     DJANGO_DEFAULT_DATABASE_ALIAS,
     DRF_AUDIT_TRAIL_DATABASE_ALIAS,
+    is_readonly_database,
 )
 
 
@@ -30,6 +31,9 @@ class DRFAuditTrail:
         return None
 
     def allow_migrate(self, db, app_label, model_name=None, **hints):
+        if is_readonly_database(db):
+            return False
+
         if app_label in self.route_app_labels:
             return db == DRF_AUDIT_TRAIL_DATABASE_ALIAS
 

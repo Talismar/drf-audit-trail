@@ -51,3 +51,30 @@ DRF_AUDIT_TRAIL_PG_AUDIT = getattr(
     "DRF_AUDIT_TRAIL_PG_AUDIT",
     DEFAULT_DRF_AUDIT_TRAIL_PG_AUDIT,
 )
+
+DRF_AUDIT_TRAIL_READONLY_DATABASES_DEFAULT = ()
+
+
+def get_readonly_databases():
+    """Database aliases that drf_audit_trail must never write to.
+
+    ``DRF_AUDIT_TRAIL_READONLY_DATABASES`` lists the aliases whose user has no
+    write/DDL permission (read-only databases, hot standby replicas, legacy
+    databases exposed for reading only). On those aliases the library creates no
+    triggers and runs no migrations, so ``pg_audit_models`` is simply inactive
+    there instead of failing.
+    """
+    value = getattr(
+        settings,
+        "DRF_AUDIT_TRAIL_READONLY_DATABASES",
+        DRF_AUDIT_TRAIL_READONLY_DATABASES_DEFAULT,
+    )
+
+    if isinstance(value, str):
+        return (value,)
+
+    return tuple(value or ())
+
+
+def is_readonly_database(using):
+    return using is not None and using in get_readonly_databases()

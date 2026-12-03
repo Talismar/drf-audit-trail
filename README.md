@@ -82,9 +82,51 @@ DRF_AUDIT_TRAIL_AUTH_STATUS_CODE_FAILED = 401  # Auth failure status code
 DRF_AUDIT_TRAIL_NOTSAVE_REQUEST_BODY_URLS = ['/api/token']  # Endpoints that do not save request body
 DRF_AUDIT_TRAIL_DEFAULT_SYSTEM_ACTOR_ROLE = "System"  # Default role for system audit events
 DRF_AUDIT_TRAIL_USER_PK_NAME = "pk"  # User PK field name
+DRF_AUDIT_TRAIL_READONLY_DATABASES = []  # Aliases the library must never write to
 ```
 
 All settings are optional and have sensible defaults.
+
+### Read-only databases
+
+`DRF_AUDIT_TRAIL_READONLY_DATABASES` lists the `DATABASES` aliases whose user
+has no write/DDL permission (read-only databases, hot standby replicas, legacy
+databases exposed for reading only):
+
+```python
+DRF_AUDIT_TRAIL_READONLY_DATABASES = ["legacy_readonly"]
+```
+
+On those aliases the library writes **nothing**:
+
+| Behaviour | On a read-only alias |
+| --- | --- |
+| `audit_readonly_protect` triggers | not created |
+| `pg_audit_models` triggers (`trg_log_update_*`) | not created, on `migrate` or on startup |
+| `allow_migrate` in `DRFAuditTrail` router | `False` — no table is created there |
+| `sync_pg_audit_triggers` command | fails with an explanatory `CommandError` |
+
+**`pg_audit_models` is therefore inactive on that database:** no `UPDATE` or
+`DELETE` made there produces an `ActionLog`/`DiffLog`, because object/field
+auditing relies on triggers installed on the audited tables. That is the
+trade-off of a database the library cannot write to. Auditing keeps working
+normally on the other aliases.
+
+The setting also accepts a single alias as a string, and is read on every call,
+so it can be built from the environment.
+
+### Read-only protection triggers
+
+On PostgreSQL the library creates an `audit_readonly_protect` function plus
+`BEFORE UPDATE` / `BEFORE DELETE` triggers on the audit tables
+(`LoginAuditEvent`, `RequestAuditEvent`, `ActionLog`, `DiffLog`), so audit rows
+cannot be changed or removed even through raw SQL. Creating them requires DDL
+permission (`CREATE FUNCTION` / `CREATE TRIGGER`, and ownership of the tables),
+so they are skipped on any alias listed in `DRF_AUDIT_TRAIL_READONLY_DATABASES`.
+
+If a database that is *not* declared read-only still refuses the statements, the
+sync is skipped with a warning in the `drf_audit_trail.readonly_triggers` logger
+instead of breaking `migrate` or the application start.
 
 ---
 

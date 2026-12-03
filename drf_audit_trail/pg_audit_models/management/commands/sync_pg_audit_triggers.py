@@ -40,6 +40,13 @@ class Command(BaseCommand):
 
         self.write_status(status)
 
+        if status.get("readonly_database"):
+            raise CommandError(
+                f"Database '{using}' is declared in "
+                "DRF_AUDIT_TRAIL_READONLY_DATABASES, so pg_audit_models creates no "
+                "trigger there. Remove it from that setting to audit this database."
+            )
+
         if status["database_vendor"] != "postgresql":
             raise CommandError(
                 "pg_audit_models requires a PostgreSQL database. "
@@ -66,6 +73,8 @@ class Command(BaseCommand):
 
         self.stdout.write(f"Database alias: {status['database_alias']}")
         self.stdout.write(f"Database vendor: {status['database_vendor']}")
+        if status.get("readonly_database"):
+            self.stdout.write("Read-only database: yes (pg_audit_models inactive)")
         self.stdout.write(f"Audited tables: {len(audited_tables)}")
 
         if audited_tables:

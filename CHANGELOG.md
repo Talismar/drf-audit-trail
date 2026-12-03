@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.3
+
+### Added
+- `DRF_AUDIT_TRAIL_READONLY_DATABASES` setting listing the database aliases the library must never write to (read-only databases, hot standby replicas, legacy databases exposed for reading only). It accepts a list of aliases or a single alias as a string, and is read on every call so it can be built from the environment. On those aliases nothing is created: no `audit_readonly_protect` trigger, no `pg_audit_models` trigger (neither on `post_migrate` nor on the startup sync), and `DRFAuditTrail.allow_migrate` returns `False` so no table is migrated there. `sync_pg_audit_triggers` fails with an explanatory `CommandError`, and its status now carries a `readonly_database` flag. Consequence to be aware of: `pg_audit_models` is inactive on such a database — changes made there produce no `ActionLog`/`DiffLog`, since object/field auditing depends on triggers installed on the audited tables.
+
+### Fixed
+- The read-only trigger sync no longer propagates `DatabaseError` when a database that was not declared read-only still refuses the DDL statements. It now logs a warning on `drf_audit_trail.readonly_triggers` and skips the sync, instead of breaking `migrate` or the application start.
+
 ## 0.6.2
 
 ### Fixed

@@ -14,7 +14,10 @@ from drf_audit_trail.readonly_triggers import (
     get_model_table_names,
     sync_readonly_triggers,
 )
-from drf_audit_trail.settings import DJANGO_DEFAULT_DATABASE_ALIAS
+from drf_audit_trail.settings import (
+    DJANGO_DEFAULT_DATABASE_ALIAS,
+    is_readonly_database,
+)
 
 from .config import get_audited_model_tables, get_pg_audit_config
 
@@ -107,6 +110,14 @@ def should_sync_pg_audit_triggers_on_start(argv=None):
 
 
 def is_pg_audit_database_ready(using=DEFAULT_DB_ALIAS):
+    if is_readonly_database(using):
+        logger.debug(
+            "pg_audit_models is inactive on database %r because it is declared "
+            "in DRF_AUDIT_TRAIL_READONLY_DATABASES.",
+            using,
+        )
+        return False
+
     try:
         db_connection = connections[using]
     except ConnectionDoesNotExist:
@@ -117,7 +128,8 @@ def is_pg_audit_database_ready(using=DEFAULT_DB_ALIAS):
 
     try:
         with db_connection.cursor() as cursor:
-            cursor.execute("""
+            cursor.execute(
+                """
                 SELECT
                     to_regclass('public.pg_audit_models_actionlog') IS NOT NULL
                     AND to_regclass('public.pg_audit_models_difflog') IS NOT NULL
@@ -128,7 +140,8 @@ def is_pg_audit_database_ready(using=DEFAULT_DB_ALIAS):
                         WHERE pg_namespace.nspname = 'public'
                           AND pg_proc.proname = 'fn_log_update'
                     )
-                """)
+                """
+            )
             return bool(cursor.fetchone()[0])
     except DatabaseError as exc:
         logger.warning(
@@ -141,6 +154,9 @@ def is_pg_audit_database_ready(using=DEFAULT_DB_ALIAS):
 
 def sync_pg_audit_triggers_on_start(using=DEFAULT_DB_ALIAS, argv=None):
     if not django_apps.ready:
+        return None
+
+    if is_readonly_database(using):
         return None
 
     if not should_sync_pg_audit_triggers_on_start(argv):
@@ -183,19 +199,22 @@ def get_pg_audit_trigger_status(using=DEFAULT_DB_ALIAS, audited_model_tables=Non
         if audited_model_tables is not None
         else get_audited_model_tables(get_pg_audit_config())
     )
+    readonly_database = is_readonly_database(using)
     status = {
         "database_alias": using,
         "database_vendor": db_connection.vendor,
         "audited_tables": audited_model_tables,
         "triggered_tables": (),
-        "missing_tables": audited_model_tables,
+        "missing_tables": () if readonly_database else audited_model_tables,
+        "readonly_database": readonly_database,
     }
 
     if db_connection.vendor != "postgresql":
         return status
 
     with db_connection.cursor() as cursor:
-        cursor.execute("""
+        cursor.execute(
+            """
             SELECT event_object_table
             FROM information_schema.triggers
             WHERE trigger_schema = 'public'
@@ -203,11 +222,18 @@ def get_pg_audit_trigger_status(using=DEFAULT_DB_ALIAS, audited_model_tables=Non
               AND trigger_name LIKE 'trg_log_update_%'
             GROUP BY event_object_table
             ORDER BY event_object_table
-            """)
+            """
+        )
         triggered_tables = tuple(row[0] for row in cursor.fetchall())
 
     triggered_table_set = set(triggered_tables)
     status["triggered_tables"] = triggered_tables
+
+    if readonly_database:
+        # Triggers are expected to be absent on a read-only database, so nothing
+        # is reported as missing there.
+        return status
+
     status["missing_tables"] = tuple(
         table_name
         for table_name in audited_model_tables
@@ -219,6 +245,18 @@ def get_pg_audit_trigger_status(using=DEFAULT_DB_ALIAS, audited_model_tables=Non
 def sync_pg_audit_triggers(using=DEFAULT_DB_ALIAS, config=None):
     db_connection = connections[using]
     audited_model_tables = get_audited_model_tables(config or get_pg_audit_config())
+
+    if is_readonly_database(using):
+        logger.warning(
+            "Skipping pg_audit_models trigger sync because database %r is declared "
+            "in DRF_AUDIT_TRAIL_READONLY_DATABASES. No audit trigger is created "
+            "there and no change made on that database is recorded.",
+            using,
+        )
+        return get_pg_audit_trigger_status(
+            using=using,
+            audited_model_tables=audited_model_tables,
+        )
 
     if db_connection.vendor != "postgresql":
         return get_pg_audit_trigger_status(
@@ -272,6 +310,9 @@ def get_pg_audit_readonly_model_table_names():
 def run_custom_post_migrate_hook(sender, *args, **kwargs):
     using = kwargs.get("using") or DEFAULT_DB_ALIAS
     if using in _configured_database_aliases:
+        return
+
+    if is_readonly_database(using):
         return
 
     db_connection = connections[using]
