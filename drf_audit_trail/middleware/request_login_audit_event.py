@@ -2,7 +2,6 @@ import re
 from time import time
 from traceback import format_exc as traceback_format_exc
 
-from asgiref.sync import sync_to_async
 from django.http import HttpRequest
 from django.utils.deprecation import MiddlewareMixin
 
@@ -14,6 +13,8 @@ from drf_audit_trail.settings import (
 
 
 class RequestLoginAuditEventMiddleware(MiddlewareMixin):
+    async_capable = False
+
     def _start_request(self, request):
         request_audit_event_enabled = self._is_request_audit_enabled(request)
 
@@ -22,17 +23,6 @@ class RequestLoginAuditEventMiddleware(MiddlewareMixin):
         request.META["drf_audit_trail_request_start_time"] = time()
 
         return request_audit_event_enabled
-
-    async def __acall__(self, request):
-        request_audit_event_enabled = self._start_request(request)
-
-        response = await self.get_response(request)
-        if request_audit_event_enabled:
-            await sync_to_async(self._create_instances, thread_sensitive=True)(
-                request, response
-            )
-
-        return response
 
     def process_request(self, request: HttpRequest):
         request_audit_event_enabled = self._start_request(request)

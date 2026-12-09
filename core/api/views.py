@@ -1,19 +1,23 @@
-from rest_framework.request import Request
-from rest_framework.response import Response
-from rest_framework.views import APIView
+import json
+
+from django.shortcuts import get_object_or_404
 from rest_framework.decorators import action
 from rest_framework.permissions import AllowAny
-from core.process_audit import CreateProductProcessAudit, DeleteProductProcessAudit
-from core.api.serializers import ProductSerializer
-from core.models import Product
-from rest_framework.viewsets import ModelViewSet
-import json
+from rest_framework.request import Request
+from rest_framework.response import Response
 from rest_framework.serializers import ValidationError
+from rest_framework.views import APIView
+from rest_framework.viewsets import ModelViewSet
+
+from core.api.serializers import ProductSerializer, SupplierSerializer
+from core.models import Product, Supplier
+from core.process_audit import CreateProductProcessAudit, DeleteProductProcessAudit
 
 
 class ProductViewSet(ModelViewSet):
     serializer_class = ProductSerializer
     queryset = Product.objects.all()
+    permission_classes = [AllowAny]
 
     def create(self, request, *args, **kwargs):
         process_audit = CreateProductProcessAudit(request)
@@ -78,6 +82,28 @@ class ProductViewSet(ModelViewSet):
         return Response({"uidb64": uidb64, "token": token})
 
 
+class SupplierViewSet(ModelViewSet):
+    serializer_class = SupplierSerializer
+    queryset = Supplier.objects.all()
+    permission_classes = [AllowAny]
+
+    @action(methods=["post"], detail=True, url_path="update-notes")
+    def update_notes(self, request, pk=None):
+        if "notes" not in request.data:
+            raise ValidationError({"notes": "This field is required."})
+
+        instance = self.get_object()
+        serializer = self.get_serializer(
+            instance,
+            data={"notes": request.data.get("notes")},
+            partial=True,
+        )
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+
+        return Response(self.get_serializer(instance).data)
+
+
 class TestAPIView(APIView):
 
     def get(self, request: Request, *args, **kwargs):
@@ -90,3 +116,21 @@ class TestAPIView(APIView):
 
     def post(self, request: Request, *args, **kwargs):
         return Response("Não foi possível criar", 400)
+
+
+class ProductPriceUpdateView(APIView):
+    permission_classes = [AllowAny]
+
+    def patch(self, request, pk):
+        product = get_object_or_404(Product, pk=pk)
+        serializer = ProductSerializer(
+            product,
+            data={
+                "price": request.data.get("price"),
+            },
+            partial=True,
+        )
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+
+        return Response(ProductSerializer(product).data)

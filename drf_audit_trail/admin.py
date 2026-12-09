@@ -1,7 +1,4 @@
-from functools import lru_cache
-
 from django.contrib import admin
-from django.contrib.auth import get_user_model
 from django.utils.html import format_html
 from django.urls import path, reverse
 
@@ -12,21 +9,8 @@ from .models import (
     RequestAuditEvent,
     StepAuditEvent,
 )
-from .settings import DRF_AUDIT_TRAIL_USER_PK_NAME
+from .utils import get_user_by_pk_name
 from .views import get_process_for_report, render_process_report_response
-
-UserModel = get_user_model()
-
-
-@lru_cache(maxsize=128)
-def _get_user_by_id(user_id: str | None):
-    try:
-        filter_param = {DRF_AUDIT_TRAIL_USER_PK_NAME: user_id}
-        user = UserModel.objects.filter(**filter_param).first()
-        if user is not None:
-            return user
-    except ValueError:
-        pass
 
 
 class ReadonlyAdminMixin(admin.ModelAdmin):
@@ -54,7 +38,7 @@ class RequestAuditEventModelAdmin(ReadonlyAdminMixin, admin.ModelAdmin):
     search_fields = ("method", "ip_addresses", "status_code", "user", "url")
 
     def _user(self, obj: RequestAuditEvent):
-        return _get_user_by_id(obj.user)
+        return get_user_by_pk_name(obj.user)
 
 
 admin.site.register(RequestAuditEvent, RequestAuditEventModelAdmin)
@@ -85,7 +69,7 @@ class LoginAuditEventModelAdmin(ReadonlyAdminMixin, admin.ModelAdmin):
 
     def user(self, obj):
         if obj.request is not None:
-            return _get_user_by_id(obj.request.user)
+            return get_user_by_pk_name(obj.request.user)
 
 
 admin.site.register(LoginAuditEvent, LoginAuditEventModelAdmin)
@@ -143,7 +127,7 @@ class ProcessAuditEventModelAdmin(admin.ModelAdmin):
         )
 
     def user(self, obj):
-        return _get_user_by_id(obj.created_by)
+        return get_user_by_pk_name(obj.created_by)
 
     @admin.display(boolean=True)
     def success(self, obj):
@@ -161,7 +145,7 @@ class StepAuditEventModelAdmin(admin.ModelAdmin):
     search_fields = ("name",)
 
     def user(self, obj):
-        return _get_user_by_id(obj.created_by)
+        return get_user_by_pk_name(obj.created_by)
 
     @admin.display(boolean=True)
     def success(self, obj):
@@ -184,7 +168,7 @@ class RegistrationAuditEventModelAdmin(admin.ModelAdmin):
     #         return obj.step.name
 
     def user(self, obj):
-        return _get_user_by_id(obj.created_by)
+        return get_user_by_pk_name(obj.created_by)
 
 
 admin.site.register(RegistrationAuditEvent, RegistrationAuditEventModelAdmin)

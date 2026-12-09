@@ -1,16 +1,31 @@
 import json
 import re
+from functools import lru_cache
 
 from django.contrib.auth import get_user_model
-from rest_framework_simplejwt.tokens import AccessToken, TokenError
+from django.core.exceptions import ObjectDoesNotExist
 from django.http import HttpRequest
+from rest_framework_simplejwt.tokens import AccessToken, TokenError
 
 from drf_audit_trail.settings import (
+    DRF_AUDIT_TRAIL_DEFAULT_SYSTEM_ACTOR_ROLE,
     DRF_AUDIT_TRAIL_NOTSAVE_REQUEST_BODY_URLS,
     DRF_AUDIT_TRAIL_NOTSAVE_RESPONSE_BODY_URLS,
 )
 
-User = get_user_model()
+from .settings import DRF_AUDIT_TRAIL_USER_PK_NAME
+
+
+@lru_cache(maxsize=128)
+def get_user_by_pk_name(value: str | None):
+    try:
+        User = get_user_model()
+        filter_param = {DRF_AUDIT_TRAIL_USER_PK_NAME: value}
+        user = User.objects.filter(**filter_param).first()
+        if user is not None:
+            return user
+    except ValueError:
+        pass
 
 
 def _get_remote_addr(environ: dict):
@@ -38,14 +53,21 @@ def get_response_size(response):
 def get_user_by_raw_authorization_header(request):
     authorization_header = request.headers.get("Authorization")
 
-    if not authorization_header or ("Bearer " not in authorization_header and "Token " not in authorization_header):
+    if not authorization_header or (
+        "Bearer " not in authorization_header and "Token " not in authorization_header
+    ):
         return None
 
     try:
-        raw_access_token = authorization_header.split("Bearer ")[1] if "Bearer " in authorization_header else authorization_header.split("Token ")[1]
+        User = get_user_model()
+        raw_access_token = (
+            authorization_header.split("Bearer ")[1]
+            if "Bearer " in authorization_header
+            else authorization_header.split("Token ")[1]
+        )
         access_token = AccessToken(raw_access_token)
         return User.objects.get(pk=access_token.get("user_id"))
-    except (TokenError, User.DoesNotExist, IndexError):
+    except (TokenError, ObjectDoesNotExist, IndexError):
         return None
 
 
@@ -57,6 +79,44 @@ def get_authenticated_user_by_request(request):
         user = get_user_by_raw_authorization_header(request)
 
     return user
+
+
+def get_user_role_by_django_groups(user, request=None):
+    if user is None or not getattr(user, "is_authenticated", False):
+        return None
+
+    try:
+        group = user.groups.order_by("pk").first()
+    except AttributeError:
+        return None
+
+    if group is None:
+        return None
+    return group.name
+
+
+def get_global_audit_actor_role(
+    *,
+    request=None,
+    user=None,
+    actor_type=None,
+    model=None,
+    ref_name=None,
+    ref_id=None,
+    **kwargs,
+):
+    if actor_type == "System":
+        return DRF_AUDIT_TRAIL_DEFAULT_SYSTEM_ACTOR_ROLE
+
+    authenticated_user = user or get_authenticated_user_by_request(request)
+    if authenticated_user is None:
+        return "Anonymous"
+
+    role = get_user_role_by_django_groups(authenticated_user, request=request)
+    if role is not None:
+        return role
+
+    return "No Role"
 
 
 def is_json(data):
@@ -79,6 +139,16 @@ def get_extra_informations(drf_request_audit_event: dict | None):
         return json.dumps(extra_informations)
     except Exception:
         return None
+
+
+def deserialize_audit_value(value):
+    if value in (None, ""):
+        return None
+
+    try:
+        return json.loads(value)
+    except (TypeError, ValueError):
+        return value
 
 
 def get_request_body(request: HttpRequest):

@@ -10,11 +10,17 @@ For the full list of settings and their values, see
 https://docs.djangoproject.com/en/4.2/ref/settings/
 """
 
+import os
 from pathlib import Path
+
+import environ
+
+env = environ.Env()
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
+environ.Env.read_env(os.path.join(BASE_DIR, ".env"))
 
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/4.2/howto/deployment/checklist/
@@ -41,6 +47,7 @@ INSTALLED_APPS = [
     "rest_framework",
     "rest_framework_simplejwt.token_blacklist",
     "drf_audit_trail",
+    "drf_audit_trail.pg_audit_models",
 ]
 
 MIDDLEWARE = [
@@ -52,6 +59,7 @@ MIDDLEWARE = [
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     "drf_audit_trail.middleware.RequestLoginAuditEventMiddleware",
+    "drf_audit_trail.pg_audit_models.middleware.PGAuditModelsMiddleware",
 ]
 
 ROOT_URLCONF = "config.urls"
@@ -79,15 +87,14 @@ WSGI_APPLICATION = "config.wsgi.application"
 # https://docs.djangoproject.com/en/4.2/ref/settings/#databases
 
 DATABASES = {
-    "default": {
-        "ENGINE": "django.db.backends.sqlite3",
-        "NAME": BASE_DIR / "db.sqlite3",
-    },
-    "audit_trail": {
-        "ENGINE": "django.db.backends.sqlite3",
-        "NAME": BASE_DIR / "audit_trail.sqlite3",
-    },
+    "default": env.db("DATABASE_URL"),
+    # "audit_trail": {
+    #     "ENGINE": "django.db.backends.sqlite3",
+    #     "NAME": BASE_DIR / "audit_trail.sqlite3",
+    # },
+    "audit_trail": env.db("AUDIT_TRAIL_DATABASE_URL"),
 }
+DATABASES["default"]["ATOMIC_REQUESTS"] = True
 
 DATABASE_ROUTERS = ["drf_audit_trail.database_router.DRFAuditTrail"]
 
@@ -152,7 +159,7 @@ SIMPLE_JWT = {
     "ROTATE_REFRESH_TOKENS": True,
     "BLACKLIST_AFTER_ROTATION": False,
     "SIGNING_KEY": "F7zbUkdlHIGsWmTxA2wq7uasRN5uZ159SFyCCe0wKvU31dmThvFo8tmJF4RJ1QTjp",
-    "AUTH_HEADER_TYPES": ("Bearer","Token"),
+    "AUTH_HEADER_TYPES": ("Bearer", "Token"),
 }
 
 
@@ -170,3 +177,8 @@ DRF_AUDIT_TRAIL_NOTSAVE_REQUEST_BODY_URLS = [
         "method": "POST",
     },
 ]
+
+DRF_AUDIT_TRAIL_PG_AUDIT = {
+    "models": ("auth.User", "auth.Group", "core.Category", "core.Product", "core.Supplier"),
+    "api_views_module_suffixes": ["views", "api.views"],
+}
